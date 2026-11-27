@@ -36,6 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import psycopg2
 from psycopg2.extras import Json
 import httpx
+from playwright.async_api import async_playwright
 from curl_cffi import requests as cffi_requests
 
 # ---------------------------------------------------------------------------
@@ -777,6 +778,36 @@ async def _auth_post(path, payload, token=None):
 
         res = await _AUTH_CLIENT.post(target_url, json=payload, headers=headers)
         body = _safe_json(res)
+        if res.status_code in (403, 401) or not body:
+            async with async_playwright() as p:
+                browser = await p.chromium.launch(
+                    headless=True,
+                    args=["--no-sandbox", "--disable-setuid-sandbox", "--disable-blink-features=AutomationControlled"]
+                )
+                context = await browser.newContext(
+                    user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                )
+                page = await context.new_page()
+                await page.goto("https://chowdeck.com/store", wait_until="domcontentloaded", timeout=30000)
+                eval_script = '''
+                async (args) => {
+                    const [url, data] = args;
+                    const resp = await fetch(url, {
+                        method: "POST",
+                        headers: {"Content-Type": "application/json"},
+                        body: JSON.stringify(data)
+                    });
+                    const text = await resp.text();
+                    try {
+                        return { status: resp.status, body: JSON.parse(text) };
+                    } catch (e) {
+                        return { status: resp.status, body: { raw: text } };
+                    }
+                }
+                '''
+                result = await page.evaluate(eval_script, [target_url, payload])
+                await browser.close()
+                return _MockResponse(result["status"], result["body"]), result["body"]
     except Exception as e:  # noqa: BLE001
         return None, {"message": str(e)}
         
