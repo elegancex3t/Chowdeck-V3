@@ -779,6 +779,15 @@ async def _auth_post(path, payload, token=None):
         res = await _AUTH_CLIENT.post(target_url, json=payload, headers=headers)
         body = _safe_json(res)
         if res.status_code in (403, 401) or not body:
+            # Fallback to cffi_requests AsyncSession with chrome124 impersonation to bypass Cloudflare without needing Playwright native binaries
+            try:
+                cffi_res = await cffi_requests.post(target_url, json=payload, headers=headers, impersonate="chrome124", timeout=30.0)
+                cffi_body = _safe_json(cffi_res)
+                if cffi_res.status_code not in (403, 401) and cffi_body:
+                    return cffi_res, cffi_body
+            except Exception as cffi_e:
+                pass
+        if res.status_code in (403, 401) or not body:
             async with async_playwright() as p:
                 browser = await p.chromium.launch(
                     headless=True,
